@@ -6,7 +6,6 @@ using System.Net.Sockets;
 using System.Threading.Tasks;
 using Lextm.SharpSnmpLib;
 using Lextm.SharpSnmpLib.Messaging;
-using Lextm.SharpSnmpLib.Security;
 
 namespace NetworkMonitor
 {
@@ -17,6 +16,7 @@ namespace NetworkMonitor
         public const string OID_SYSTEM_NAME = "1.3.6.1.2.1.1.5.0"; // Имя системы
         public const string OID_IF_NUMBER = "1.3.6.1.2.1.2.1.0"; // Количество интерфейсов
         public const string OID_IF_DESCRIPTION = "1.3.6.1.2.1.2.2.1.2"; // Описание интерфейса
+        public const string OID_IF_TYPE = "1.3.6.1.2.1.2.2.1.3"; // Тип интерфейса (6 = Ethernet)
         public const string OID_IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"; // Статус порта (1-up, 2-down)
         public const string OID_IF_SPEED = "1.3.6.1.2.1.2.2.1.5"; // Скорость порта (64-битная)
         public const string OID_IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"; // Скорость порта в Mbps
@@ -32,6 +32,33 @@ namespace NetworkMonitor
         // Дополнительные OIDs для информации о портах
         public const string OID_IF_LAST_CHANGE = "1.3.6.1.2.1.2.2.1.9"; // Время последнего изменения статуса
         public const string OID_IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7"; // Административный статус
+
+        private const int SnmpPort = 161;
+        private const int SnmpTimeoutMs = 5000;
+
+        /// <summary>
+        /// Разрешает доменное имя в IP-адрес. Раньше здесь использовался
+        /// IPAddress.Parse, поэтому устройства, добавленные по имени,
+        /// не работали с SNMP вообще.
+        /// </summary>
+        private static IPAddress ResolveAddress(string address)
+        {
+            if (string.IsNullOrWhiteSpace(address))
+                throw new ArgumentException("Адрес не задан", nameof(address));
+
+            if (IPAddress.TryParse(address, out IPAddress parsed))
+                return parsed;
+
+            var addresses = Dns.GetHostAddresses(address);
+            var ipv4 = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+            if (ipv4 == null && addresses.Length > 0)
+                ipv4 = addresses[0];
+
+            if (ipv4 == null)
+                throw new Exception($"Не удалось разрешить адрес {address}");
+
+            return ipv4;
+        }
 
         public static async Task<int> GetPortCountAsync(string address, string community = "public")
         {
@@ -82,12 +109,12 @@ namespace NetworkMonitor
             {
                 try
                 {
-                    var endpoint = new IPEndPoint(IPAddress.Parse(address), 161);
+                    var endpoint = new IPEndPoint(ResolveAddress(address), SnmpPort);
                     var communityOctet = new OctetString(community);
                     var oidObject = new ObjectIdentifier(oid);
 
-                    var result = Messenger.Get(VersionCode.V1, endpoint, communityOctet,
-                        new List<Variable> { new Variable(oidObject) }, 5000); // 5 секунд timeout
+                    var result = Messenger.Get(VersionCode.V2, endpoint, communityOctet,
+                        new List<Variable> { new Variable(oidObject) }, SnmpTimeoutMs);
 
                     if (result != null && result.Count > 0)
                     {
@@ -119,12 +146,12 @@ namespace NetworkMonitor
 
                 try
                 {
-                    var endpoint = new IPEndPoint(IPAddress.Parse(address), 161);
+                    var endpoint = new IPEndPoint(ResolveAddress(address), SnmpPort);
                     var communityOctet = new OctetString(community);
                     var oidObject = new ObjectIdentifier(baseOid);
 
-                    Messenger.Walk(VersionCode.V1, endpoint, communityOctet, oidObject, result,
-                        5000, WalkMode.WithinSubtree);
+                    Messenger.Walk(VersionCode.V2, endpoint, communityOctet, oidObject, result,
+                        SnmpTimeoutMs, WalkMode.WithinSubtree);
                 }
                 catch (SocketException)
                 {
@@ -168,6 +195,38 @@ namespace NetworkMonitor
             return descriptions;
         }
 
+        /// <summary>
+        /// Типы интерфейсов (ifType). Нужны, чтобы отличить физические
+        /// Ethernet-порты (6) от VLAN/туннельных псевдоинтерфейсов,
+        /// которые коммутаторы тоже отдают по SNMP.
+        /// </summary>
+        public static async Task<Dictionary<int, int>> GetPortTypesAsync(string address, string community = "public")
+        {
+            var types = new Dictionary<int, int>();
+
+            try
+            {
+                var table = await GetSNMPTableAsync(address, community, OID_IF_TYPE);
+
+                foreach (var variable in table)
+                {
+                    if (!int.TryParse(variable.Id.ToString().Split('.').Last(), out int portNumber))
+                        continue;
+
+                    if (int.TryParse(variable.Data.ToString(), out int portType))
+                        types[portNumber] = portType;
+                }
+            }
+            catch (Exception ex)
+            {
+                // ifType нужен только для фильтрации: если коммутатор его
+                // не отдаёт, панель покажет все интерфейсы как раньше.
+                System.Diagnostics.Debug.WriteLine($"Ошибка получения типов портов: {ex.Message}");
+            }
+
+            return types;
+        }
+
         public static async Task<Dictionary<int, bool>> GetPortStatusesAsync(string address, string community = "public")
         {
             var statuses = new Dictionary<int, bool>();
@@ -197,47 +256,53 @@ namespace NetworkMonitor
         {
             var speeds = new Dictionary<int, int>();
 
+            // Сначала пробуем высокоскоростные OID (Mbps).
             try
             {
-                // Сначала пробуем получить высокоскоростные порты (в Mbps)
                 var highSpeedTable = await GetSNMPTableAsync(address, community, OID_IF_HIGH_SPEED);
-
-                if (highSpeedTable.Any())
-                {
-                    foreach (var variable in highSpeedTable)
-                    {
-                        if (int.TryParse(variable.Id.ToString().Split('.').Last(), out int portNumber))
-                        {
-                            if (uint.TryParse(variable.Data.ToString(), out uint speedMbps))
-                            {
-                                speeds[portNumber] = (int)speedMbps;
-                            }
-                        }
-                    }
-                }
-                else
-                {
-                    // Если высокоскоростные OID не поддерживаются, используем стандартные (в bps)
-                    var speedTable = await GetSNMPTableAsync(address, community, OID_IF_SPEED);
-
-                    foreach (var variable in speedTable)
-                    {
-                        if (int.TryParse(variable.Id.ToString().Split('.').Last(), out int portNumber))
-                        {
-                            if (long.TryParse(variable.Data.ToString(), out long speedBps))
-                            {
-                                speeds[portNumber] = (int)(speedBps / 1000000); // Convert to Mbps
-                            }
-                        }
-                    }
-                }
+                ParseSpeeds(highSpeedTable, speeds, false);
             }
             catch (Exception ex)
             {
-                throw new Exception($"Ошибка получения скоростей портов: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"ifHighSpeed недоступен: {ex.Message}");
+            }
+
+            // Если высокоскоростные OID не поддерживаются или их нет —
+            // используем стандартные (bps).
+            if (speeds.Count == 0)
+            {
+                try
+                {
+                    var speedTable = await GetSNMPTableAsync(address, community, OID_IF_SPEED);
+                    ParseSpeeds(speedTable, speeds, true);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"ifSpeed недоступен: {ex.Message}");
+                }
             }
 
             return speeds;
+        }
+
+        private static void ParseSpeeds(List<Variable> table, Dictionary<int, int> speeds, bool bitsPerSecond)
+        {
+            if (table == null)
+                return;
+
+            foreach (var variable in table)
+            {
+                if (!int.TryParse(variable.Id.ToString().Split('.').Last(), out int portNumber))
+                    continue;
+
+                // Data может быть Gauge32/Integer32/Counter32 — приводим через TryParse.
+                if (!long.TryParse(variable.Data.ToString(), out long value))
+                    continue;
+
+                speeds[portNumber] = bitsPerSecond
+                    ? (int)(value / 1000000)   // bps -> Mbps
+                    : (int)value;              // уже Mbps
+            }
         }
 
         // Новые методы для получения трафика портов
@@ -384,8 +449,15 @@ namespace NetworkMonitor
         {
             try
             {
-                var systemName = await GetSystemNameAsync(address, community);
-                return !string.IsNullOrEmpty(systemName);
+                return await Task.Run(() =>
+                {
+                    var endpoint = new IPEndPoint(ResolveAddress(address), SnmpPort);
+                    var result = Messenger.Get(VersionCode.V2, endpoint, new OctetString(community),
+                        new List<Variable> { new Variable(new ObjectIdentifier(OID_SYSTEM_NAME)) }, timeout);
+
+                    return result != null && result.Count > 0 &&
+                           !string.IsNullOrEmpty(result[0].Data.ToString());
+                });
             }
             catch
             {

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -9,9 +10,9 @@ namespace NetworkMonitor
     /// <summary>
     /// Класс для отправки уведомлений через Telegram Bot API
     /// </summary>
-    public class TelegramNotifier
+    public class TelegramNotifier : IDisposable
     {
-        private HttpClient httpClient;
+        private readonly HttpClient httpClient;
         private string botToken;
         private string chatId;
         private bool isEnabled;
@@ -61,38 +62,34 @@ namespace NetworkMonitor
 
             try
             {
-                // Формируем URL для API Telegram
+                // FormUrlEncodedContent сам кодирует параметры, а HTML-разметка
+                // экранируется, чтобы имена устройств с '<', '>' и '&'
+                // не ломали parse_mode=HTML.
+                string htmlSafeMessage = WebUtility.HtmlEncode(message);
                 string url = $"https://api.telegram.org/bot{botToken}/sendMessage";
 
-                // Создаем данные для отправки
-                var content = new FormUrlEncodedContent(new[]
+                using (var content = new FormUrlEncodedContent(new[]
                 {
                     new KeyValuePair<string, string>("chat_id", chatId),
-                    new KeyValuePair<string, string>("text", message),
+                    new KeyValuePair<string, string>("text", htmlSafeMessage),
                     new KeyValuePair<string, string>("parse_mode", "HTML")
-                });
-
-                // Отправляем запрос
-                var response = await httpClient.PostAsync(url, content);
-
-                // Проверяем успешность запроса
-                if (response.IsSuccessStatusCode)
+                }))
+                using (var response = await httpClient.PostAsync(url, content).ConfigureAwait(false))
                 {
-                    Console.WriteLine($"Telegram notification sent successfully: {message}");
-                    return true;
-                }
-                else
-                {
-                    // Логируем ошибку HTTP
-                    string errorContent = await response.Content.ReadAsStringAsync();
-                    Console.WriteLine($"Telegram API error: {response.StatusCode} - {errorContent}");
+                    if (response.IsSuccessStatusCode)
+                    {
+                        System.Diagnostics.Debug.WriteLine("Telegram notification sent successfully");
+                        return true;
+                    }
+
+                    string errorContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    System.Diagnostics.Debug.WriteLine($"Telegram API error: {response.StatusCode} - {errorContent}");
                     return false;
                 }
             }
             catch (Exception ex)
             {
-                // Логируем исключения
-                Console.WriteLine($"Error sending Telegram notification: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error sending Telegram notification: {ex.Message}");
                 return false;
             }
         }
@@ -111,12 +108,11 @@ namespace NetworkMonitor
                 string testMessage = "🔔 Тестовое сообщение от системы мониторинга сети\n" +
                                    "Если вы видите это сообщение, уведомления настроены правильно!";
 
-                return await SendNotification(testMessage);
+                return await SendNotification(testMessage).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Ошибка при тестировании Telegram: {ex.Message}", "Ошибка",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                System.Diagnostics.Debug.WriteLine($"Ошибка при тестировании Telegram: {ex.Message}");
                 return false;
             }
         }
@@ -148,6 +144,11 @@ namespace NetworkMonitor
             Properties.Settings.Default.TelegramBotToken = botToken;
             Properties.Settings.Default.TelegramChatId = chatId;
             Properties.Settings.Default.Save();
+        }
+
+        public void Dispose()
+        {
+            httpClient?.Dispose();
         }
     }
 }

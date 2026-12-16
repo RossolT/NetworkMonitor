@@ -74,7 +74,7 @@ namespace NetworkMonitor
             this.btnScan.BackColor = System.Drawing.SystemColors.Control;
             this.btnScan.Location = new System.Drawing.Point(332, 12);
             this.btnScan.Name = "btnScan";
-            this.btnScan.Size = new System.Drawing.Size(140, 30);
+            this.btnScan.Size = new System.Drawing.Size(160, 30);
             this.btnScan.TabIndex = 2;
             this.btnScan.Text = "Начать сканирование";
             this.btnScan.UseVisualStyleBackColor = true;

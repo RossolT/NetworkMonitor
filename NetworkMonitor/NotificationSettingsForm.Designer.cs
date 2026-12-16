@@ -12,8 +12,6 @@ namespace NetworkMonitor
         private Button btnTestTelegram;
         private Button btnSave;
         private Button btnCancel;
-        private Label labelTelegramTitle;
-        private Label labelVkTitle;
         private LinkLabel linkLabelTelegramHelp;
 
         // VK компоненты
@@ -24,11 +22,17 @@ namespace NetworkMonitor
         private LinkLabel linkLabelVkHelp;
         private GroupBox groupBoxTelegram;
         private GroupBox groupBoxVk;
+        private GroupBox groupBoxDesktop;
+        private CheckBox chkDesktopEnabled;
+        private Label labelDesktopHint;
+        private Button btnTestDesktop;
+        
 
         private void InitializeComponent()
         {
             this.groupBoxTelegram = new GroupBox();
             this.groupBoxVk = new GroupBox();
+            this.groupBoxDesktop = new GroupBox();
 
             // groupBoxTelegram
             this.groupBoxTelegram.Text = "📨 Telegram уведомления";
@@ -51,6 +55,7 @@ namespace NetworkMonitor
             this.txtBotToken.Name = "txtBotToken";
             this.txtBotToken.Size = new Size(330, 20);
             this.txtBotToken.TabIndex = 1;
+            this.txtBotToken.UseSystemPasswordChar = true;
             this.groupBoxTelegram.Controls.Add(this.txtBotToken);
 
             // label для ID чата
@@ -97,7 +102,7 @@ namespace NetworkMonitor
             this.btnTestTelegram = new Button();
             this.btnTestTelegram.Location = new Point(110, 114);
             this.btnTestTelegram.Name = "btnTestTelegram";
-            this.btnTestTelegram.Size = new Size(120, 25);
+            this.btnTestTelegram.Size = new Size(160, 30);
             this.btnTestTelegram.TabIndex = 6;
             this.btnTestTelegram.Text = "Тестировать Telegram";
             this.btnTestTelegram.UseVisualStyleBackColor = true;
@@ -125,6 +130,7 @@ namespace NetworkMonitor
             this.txtVkToken.Name = "txtVkToken";
             this.txtVkToken.Size = new Size(330, 20);
             this.txtVkToken.TabIndex = 1;
+            this.txtVkToken.UseSystemPasswordChar = true;
             this.groupBoxVk.Controls.Add(this.txtVkToken);
 
             // label для VK user id
@@ -171,7 +177,7 @@ namespace NetworkMonitor
             this.btnTestVk = new Button();
             this.btnTestVk.Location = new Point(110, 114);
             this.btnTestVk.Name = "btnTestVk";
-            this.btnTestVk.Size = new Size(120, 25);
+            this.btnTestVk.Size = new Size(160, 30);
             this.btnTestVk.TabIndex = 6;
             this.btnTestVk.Text = "Тестировать VK";
             this.btnTestVk.UseVisualStyleBackColor = true;
@@ -180,30 +186,70 @@ namespace NetworkMonitor
 
             // btnSave
             this.btnSave = new Button();
-            this.btnSave.Location = new Point(276, 330);
+            this.btnSave.Location = new Point(276, 424);
             this.btnSave.Name = "btnSave";
             this.btnSave.Size = new Size(90, 30);
-            this.btnSave.TabIndex = 7;
+            this.btnSave.TabIndex = 8;
             this.btnSave.Text = "Сохранить";
             this.btnSave.UseVisualStyleBackColor = true;
             this.btnSave.Click += new EventHandler(this.btnSave_Click);
 
             // btnCancel
             this.btnCancel = new Button();
-            this.btnCancel.Location = new Point(372, 330);
+            this.btnCancel.Location = new Point(372, 424);
             this.btnCancel.Name = "btnCancel";
             this.btnCancel.Size = new Size(90, 30);
-            this.btnCancel.TabIndex = 8;
+            this.btnCancel.TabIndex = 9;
             this.btnCancel.Text = "Отмена";
             this.btnCancel.UseVisualStyleBackColor = true;
             this.btnCancel.Click += new EventHandler(this.btnCancel_Click);
 
+            // groupBoxDesktop
+            this.groupBoxDesktop.Text = "Уведомления на этом компьютере";
+            this.groupBoxDesktop.Location = new Point(12, 328);
+            this.groupBoxDesktop.Size = new Size(450, 84);
+            this.groupBoxDesktop.TabIndex = 2;
+
+            // chkDesktopEnabled
+            this.chkDesktopEnabled = new CheckBox();
+            this.chkDesktopEnabled.AutoSize = true;
+            this.chkDesktopEnabled.Location = new Point(10, 22);
+            this.chkDesktopEnabled.Name = "chkDesktopEnabled";
+            this.chkDesktopEnabled.Size = new Size(280, 17);
+            this.chkDesktopEnabled.TabIndex = 0;
+            this.chkDesktopEnabled.Text = "Показывать всплывающие уведомления";
+            this.chkDesktopEnabled.UseVisualStyleBackColor = true;
+            this.groupBoxDesktop.Controls.Add(this.chkDesktopEnabled);
+
+            // labelDesktopHint
+            this.labelDesktopHint = new Label();
+            this.labelDesktopHint.AutoSize = true;
+            this.labelDesktopHint.ForeColor = Color.FromArgb(107, 124, 144);
+            this.labelDesktopHint.Location = new Point(30, 46);
+            this.labelDesktopHint.Name = "labelDesktopHint";
+            this.labelDesktopHint.Size = new Size(252, 13);
+            this.labelDesktopHint.TabIndex = 1;
+            this.labelDesktopHint.Text = "Появляются у трея при недоступности и восстановлении";
+            this.groupBoxDesktop.Controls.Add(this.labelDesktopHint);
+
+            // btnTestDesktop
+            this.btnTestDesktop = new Button();
+            this.btnTestDesktop.Location = new Point(330, 18);
+            this.btnTestDesktop.Name = "btnTestDesktop";
+            this.btnTestDesktop.Size = new Size(110, 28);
+            this.btnTestDesktop.TabIndex = 2;
+            this.btnTestDesktop.Text = "Проверить";
+            this.btnTestDesktop.UseVisualStyleBackColor = true;
+            this.btnTestDesktop.Click += new EventHandler(this.btnTestDesktop_Click);
+            this.groupBoxDesktop.Controls.Add(this.btnTestDesktop);
+
             // NotificationSettingsForm
             this.AcceptButton = this.btnSave;
             this.CancelButton = this.btnCancel;
-            this.ClientSize = new Size(474, 372);
+            this.ClientSize = new Size(474, 466);
             this.Controls.Add(this.groupBoxTelegram);
             this.Controls.Add(this.groupBoxVk);
+            this.Controls.Add(this.groupBoxDesktop);
             this.Controls.Add(this.btnSave);
             this.Controls.Add(this.btnCancel);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -217,6 +263,8 @@ namespace NetworkMonitor
             this.groupBoxTelegram.PerformLayout();
             this.groupBoxVk.ResumeLayout(false);
             this.groupBoxVk.PerformLayout();
+            this.groupBoxDesktop.ResumeLayout(false);
+            this.groupBoxDesktop.PerformLayout();
             this.ResumeLayout(false);
         }
     }

@@ -1,18 +1,25 @@
 ﻿using System;
-using System.Net;
-using System.Text;
-using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace NetworkMonitor
 {
     /// <summary>
     /// Класс для отправки уведомлений через VK API
     /// </summary>
-    public class VkNotifier
+    public class VkNotifier : IDisposable
     {
+        private readonly HttpClient httpClient;
         private string accessToken;
         private string userId;
         private bool isEnabled;
+
+        // random_id должен быть уникальным для каждого сообщения.
+        // Random по времени даёт коллизии при быстрых отправках, поэтому
+        // используем атомарный счётчик. VK ожидает int (до 2^31-1).
+        private static int randomIdSeed = new Random().Next(1, int.MaxValue);
 
         /// <summary>
         /// Флаг инициализации нотификатора
@@ -23,6 +30,12 @@ namespace NetworkMonitor
         /// Флаг включения уведомлений
         /// </summary>
         public bool IsEnabled => isEnabled && IsInitialized;
+
+        public VkNotifier()
+        {
+            httpClient = new HttpClient();
+            httpClient.Timeout = TimeSpan.FromSeconds(15);
+        }
 
         /// <summary>
         /// Инициализация нотификатора с настройками
@@ -38,37 +51,44 @@ namespace NetworkMonitor
         }
 
         /// <summary>
-        /// Синхронная отправка уведомления в VK
+        /// Асинхронная отправка уведомления в VK
         /// </summary>
         /// <param name="message">Текст сообщения</param>
         /// <returns>True если отправка успешна, иначе False</returns>
-        public bool SendNotificationSync(string message)
+        public async Task<bool> SendNotification(string message)
         {
             if (!IsEnabled || string.IsNullOrEmpty(message))
                 return false;
 
             try
             {
-                using (WebClient client = new WebClient())
+                long randomId = Interlocked.Increment(ref randomIdSeed) & int.MaxValue;
+                if (randomId == 0)
+                    randomId = 1;
+
+                using (var content = new FormUrlEncodedContent(new[]
                 {
-                    client.Encoding = Encoding.UTF8;
-                    client.Headers[HttpRequestHeader.ContentType] = "application/x-www-form-urlencoded";
+                    new KeyValuePair<string, string>("access_token", accessToken),
+                    new KeyValuePair<string, string>("user_id", userId),
+                    new KeyValuePair<string, string>("random_id", randomId.ToString()),
+                    new KeyValuePair<string, string>("message", message),
+                    new KeyValuePair<string, string>("v", "5.199")
+                }))
+                using (var response = await httpClient.PostAsync(
+                    "https://api.vk.com/method/messages.send", content).ConfigureAwait(false))
+                {
+                    string responseText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
-                    string postData = $"access_token={accessToken}&user_id={userId}&random_id={new Random().Next()}&message={Uri.EscapeDataString(message)}&v=5.199";
-
-                    string response = client.UploadString("https://api.vk.com/method/messages.send", postData);
-
-                    // Проверяем ответ на наличие ошибок
-                    if (!string.IsNullOrEmpty(response) && !response.Contains("\"error\""))
+                    if (response.IsSuccessStatusCode &&
+                        !string.IsNullOrEmpty(responseText) &&
+                        !responseText.Contains("\"error\""))
                     {
-                        System.Diagnostics.Debug.WriteLine($"VK notification sent successfully: {message}");
+                        System.Diagnostics.Debug.WriteLine("VK notification sent successfully");
                         return true;
                     }
-                    else
-                    {
-                        System.Diagnostics.Debug.WriteLine($"VK API error: {response}");
-                        return false;
-                    }
+
+                    System.Diagnostics.Debug.WriteLine($"VK API error: {response.StatusCode} - {responseText}");
+                    return false;
                 }
             }
             catch (Exception ex)
@@ -79,20 +99,18 @@ namespace NetworkMonitor
         }
 
         /// <summary>
-        /// Асинхронная отправка уведомления в VK
+        /// Синхронная обёртка над асинхронной отправкой (оставлена для совместимости).
         /// </summary>
-        /// <param name="message">Текст сообщения</param>
-        /// <returns>True если отправка успешна, иначе False</returns>
-        public async System.Threading.Tasks.Task<bool> SendNotification(string message)
+        public bool SendNotificationSync(string message)
         {
-            return await System.Threading.Tasks.Task.Run(() => SendNotificationSync(message));
+            return SendNotification(message).GetAwaiter().GetResult();
         }
 
         /// <summary>
         /// Тестирование подключения к VK API
         /// </summary>
         /// <returns>True если тест успешен, иначе False</returns>
-        public bool TestConnection()
+        public async Task<bool> TestConnection()
         {
             if (!IsInitialized)
                 return false;
@@ -102,12 +120,11 @@ namespace NetworkMonitor
                 string testMessage = "🔔 Тестовое сообщение от системы мониторинга сети\n" +
                                    "Если вы видите это сообщение, VK уведомления настроены правильно!";
 
-                return SendNotificationSync(testMessage);
+                return await SendNotification(testMessage).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Ошибка при тестировании VK: {ex.Message}", "Ошибка",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                System.Diagnostics.Debug.WriteLine($"Ошибка при тестировании VK: {ex.Message}");
                 return false;
             }
         }
@@ -139,6 +156,11 @@ namespace NetworkMonitor
             Properties.Settings.Default.VkAccessToken = accessToken;
             Properties.Settings.Default.VkUserId = userId;
             Properties.Settings.Default.Save();
+        }
+
+        public void Dispose()
+        {
+            httpClient?.Dispose();
         }
     }
 }

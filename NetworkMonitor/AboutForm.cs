@@ -11,6 +11,9 @@ namespace NetworkMonitor
         public AboutForm()
         {
             InitializeComponent();
+            ThemeManager.ApplyDialog(this);
+            ThemeManager.StyleSecondaryButton(btnClose);
+            panelFooter.BackColor = ThemeManager.Surface3;
             InitializeAppInfo();
         }
 
@@ -27,7 +30,7 @@ namespace NetworkMonitor
             lblDescription.Text = versionInfo.Comments ?? "Мониторинг сети и устройств";
 
             // Устанавливаем иконку приложения
-            this.Icon = Properties.Resources.mon; // Если есть иконка в ресурсах
+            this.Icon = Properties.Resources.mon;
         }
 
         private string GetApplicationVersion()

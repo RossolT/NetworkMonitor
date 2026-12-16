@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -40,12 +40,6 @@
   </PropertyGroup>
   <PropertyGroup>
     <SignManifests>false</SignManifests>
-  </PropertyGroup>
-  <PropertyGroup>
-    <ManifestCertificateThumbprint>244A102D823BB0CD13618313826F4F2EF67063A0</ManifestCertificateThumbprint>
-  </PropertyGroup>
-  <PropertyGroup>
-    <ManifestKeyFile>NetworkMonitor_TemporaryKey.pfx</ManifestKeyFile>
   </PropertyGroup>
   <PropertyGroup>
     <AssemblyOriginatorKeyFile>
@@ -95,6 +89,16 @@
       <DependentUpon>MainForm.cs</DependentUpon>
     </Compile>
     <Compile Include="NetworkDevice.cs" />
+    <Compile Include="DeviceIcons.cs" />
+    <Compile Include="DeviceFilterBar.cs" />
+    <Compile Include="PanelIcons.cs" />
+    <Compile Include="PanelIconButton.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="EventJournal.cs" />
+    <Compile Include="EventLogForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="NetworkScannerForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -113,6 +117,7 @@
     </Compile>
     <Compile Include="SwitchPort.cs" />
     <Compile Include="TelegramNotifier.cs" />
+    <Compile Include="ThemeManager.cs" />
     <Compile Include="NotificationSettingsForm.cs">
       <SubType>Form</SubType>
     </Compile>

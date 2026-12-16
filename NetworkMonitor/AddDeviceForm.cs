@@ -1,9 +1,6 @@
 ﻿using System;
 using System.ComponentModel;
-using System.Drawing;
-using System.Linq;
 using System.Windows.Forms;
-using System.Xml.Linq;
 
 namespace NetworkMonitor
 {
@@ -13,12 +10,16 @@ namespace NetworkMonitor
         public string DeviceName { get; private set; }
         public string DeviceAddress { get; private set; }
         public string SelectedIcon { get; private set; }
+        public string SnmpCommunity { get; private set; } = "public";
 
-        private string[] availableIcons = { "Computer", "Router", "Server", "Printer", "Switch" , "Telephone" };
+        private static readonly string[] availableIcons = { "Computer", "Router", "Server", "Printer", "Switch", "Telephone" };
 
         public AddDeviceForm()
         {
             InitializeComponent();
+            ThemeManager.ApplyDialog(this);
+            ThemeManager.StylePrimaryButton(btnOK);
+            ThemeManager.StyleSecondaryButton(btnCancel);
             LoadIcons();
         }
 
@@ -45,6 +46,7 @@ namespace NetworkMonitor
             DeviceName = txtName.Text.Trim();
             DeviceAddress = txtAddress.Text.Trim();
             SelectedIcon = comboBoxIcons.SelectedItem.ToString();
+            SnmpCommunity = string.IsNullOrWhiteSpace(txtCommunity.Text) ? "public" : txtCommunity.Text.Trim();
 
             DialogResult = DialogResult.OK;
             Close();

@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 using System.Xml.Serialization;
@@ -13,6 +15,13 @@ namespace NetworkMonitor
         {
             this.mainForm = mainForm;
             InitializeComponent();
+            ThemeManager.ApplyDialog(this);
+            ThemeManager.StyleColoredButton(btnExport,
+                Color.FromArgb(31, 157, 97), Color.FromArgb(23, 131, 79));
+            ThemeManager.StyleColoredButton(btnImport,
+                Color.FromArgb(47, 111, 237), ThemeManager.AccentHover);
+            ThemeManager.StyleColoredButton(btnCancel,
+                Color.FromArgb(138, 153, 171), Color.FromArgb(117, 133, 154));
         }
 
         private void btnExport_Click(object sender, EventArgs e)
@@ -85,33 +94,32 @@ namespace NetworkMonitor
 
         private void ExportSettings(string filePath)
         {
-            var settings = new AppSettings
+            var holder = new AppSettings
             {
                 TelegramBotToken = Properties.Settings.Default.TelegramBotToken ?? "",
                 TelegramChatId = Properties.Settings.Default.TelegramChatId ?? "",
-                TelegramNotificationsEnabled = Properties.Settings.Default.TelegramNotificationsEnabled
+                TelegramNotificationsEnabled = Properties.Settings.Default.TelegramNotificationsEnabled,
+
+                VkAccessToken = Properties.Settings.Default.VkAccessToken ?? "",
+                VkUserId = Properties.Settings.Default.VkUserId ?? "",
+                VkNotificationsEnabled = Properties.Settings.Default.VkNotificationsEnabled,
+
+                WindowState = Properties.Settings.Default.WindowState,
+                WindowLocation = Properties.Settings.Default.WindowLocation,
+                WindowSize = Properties.Settings.Default.WindowSize
             };
 
             // Экспортируем устройства
             foreach (var device in mainForm.Devices)
             {
-                settings.Devices.Add(new DeviceSettings
-                {
-                    Name = device.Name,
-                    Address = device.Address,
-                    IconName = device.IconName,
-                    IsAvailable = device.IsAvailable,
-                    LastCheck = device.LastCheck,
-                    OfflineSince = device.OfflineSince,
-                    NotificationSent = device.NotificationSent
-                });
+                holder.Devices.Add(holder.ToDeviceSettings(device));
             }
 
             // Сериализуем в XML
             var serializer = new XmlSerializer(typeof(AppSettings));
             using (var writer = new StreamWriter(filePath))
             {
-                serializer.Serialize(writer, settings);
+                serializer.Serialize(writer, holder);
             }
         }
 
@@ -123,39 +131,50 @@ namespace NetworkMonitor
             var serializer = new XmlSerializer(typeof(AppSettings));
             using (var reader = new StreamReader(filePath))
             {
-                settings = (AppSettings)serializer.Deserialize(reader);
+                settings = serializer.Deserialize(reader) as AppSettings;
             }
 
+            if (settings == null)
+                throw new InvalidDataException("Файл не содержит настроек NetworkMonitor.");
+
             // Применяем настройки
-            Properties.Settings.Default.TelegramBotToken = settings.TelegramBotToken;
-            Properties.Settings.Default.TelegramChatId = settings.TelegramChatId;
+            Properties.Settings.Default.TelegramBotToken = settings.TelegramBotToken ?? "";
+            Properties.Settings.Default.TelegramChatId = settings.TelegramChatId ?? "";
             Properties.Settings.Default.TelegramNotificationsEnabled = settings.TelegramNotificationsEnabled;
+
+            Properties.Settings.Default.VkAccessToken = settings.VkAccessToken ?? "";
+            Properties.Settings.Default.VkUserId = settings.VkUserId ?? "";
+            Properties.Settings.Default.VkNotificationsEnabled = settings.VkNotificationsEnabled;
+
+            Properties.Settings.Default.WindowState = settings.WindowState;
+            Properties.Settings.Default.WindowLocation = settings.WindowLocation;
+            Properties.Settings.Default.WindowSize = settings.WindowSize;
+
             Properties.Settings.Default.Save();
 
-            // Обновляем Telegram notifier
+            // Обновляем нотификаторы
             mainForm.TelegramNotifier.UpdateSettings(settings.TelegramBotToken, settings.TelegramChatId);
             mainForm.TelegramNotifier.SetEnabled(settings.TelegramNotificationsEnabled);
 
-            // Импортируем устройства
-            mainForm.ClearDevices();
-            foreach (var deviceSettings in settings.Devices)
+            mainForm.VkNotifier.UpdateSettings(settings.VkAccessToken, settings.VkUserId);
+            mainForm.VkNotifier.SetEnabled(settings.VkNotificationsEnabled);
+
+            // Импортируем устройства (settings.Devices может быть null в старых файлах)
+            var importedDevices = new List<NetworkDevice>();
+            if (settings.Devices != null)
             {
-                var device = new NetworkDevice
+                foreach (var deviceSettings in settings.Devices)
                 {
-                    Name = deviceSettings.Name,
-                    Address = deviceSettings.Address,
-                    IconName = deviceSettings.IconName,
-                    IsAvailable = deviceSettings.IsAvailable,
-                    LastCheck = deviceSettings.LastCheck,
-                    OfflineSince = deviceSettings.OfflineSince,
-                    NotificationSent = deviceSettings.NotificationSent
-                };
-                mainForm.AddDevice(device);
+                    if (deviceSettings == null)
+                        continue;
+
+                    importedDevices.Add(AppSettings.ToNetworkDevice(deviceSettings));
+                }
             }
 
             // Обновляем интерфейс и сохраняем
-            mainForm.RefreshDevicesList();
-            mainForm.SaveDevicesP();
+            mainForm.ReplaceDevices(importedDevices);
+            mainForm.ApplyWindowSettings(settings.WindowState, settings.WindowLocation, settings.WindowSize);
         }
     }
 }
