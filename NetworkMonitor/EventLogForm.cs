@@ -36,7 +36,7 @@ namespace NetworkMonitor
             this.ShowInTaskbar = false;
             this.KeyPreview = true;
 
-            cmbFilter = new ComboBox
+            cmbFilter = new ThemedComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Location = new Point(12, 12),

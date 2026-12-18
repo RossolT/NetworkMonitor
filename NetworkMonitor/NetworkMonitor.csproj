@@ -76,6 +76,7 @@
       <DependentUpon>AddDeviceForm.cs</DependentUpon>
     </Compile>
     <Compile Include="AppSettings.cs" />
+    <Compile Include="MacAddressResolver.cs" />
     <Compile Include="ExportImportForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -118,6 +119,7 @@
     <Compile Include="SwitchPort.cs" />
     <Compile Include="TelegramNotifier.cs" />
     <Compile Include="ThemeManager.cs" />
+    <Compile Include="ThemedComboBox.cs" />
     <Compile Include="NotificationSettingsForm.cs">
       <SubType>Form</SubType>
     </Compile>

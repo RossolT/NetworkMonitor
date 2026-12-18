@@ -5,6 +5,8 @@ using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Net;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -23,6 +25,28 @@ namespace NetworkMonitor
         private DateTime lastUpdateTime;
         private readonly SemaphoreSlim refreshLock = new SemaphoreSlim(1, 1);
         private CancellationTokenSource cts = new CancellationTokenSource();
+
+        // Сопоставление портов с устройствами из списка мониторинга:
+        // MAC-таблица коммутатора (FDB) + ARP (IP -> MAC).
+        private const int UplinkMacThreshold = 8;
+        private readonly IList<NetworkDevice> monitoredDevices;
+        private readonly Dictionary<int, List<DevicePortBinding>> portDevices =
+            new Dictionary<int, List<DevicePortBinding>>();
+        private readonly Dictionary<int, int> portMacCounts = new Dictionary<int, int>();
+        private readonly Dictionary<string, string> deviceMacCache =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private bool mappingBusy;
+        private bool macTableAvailable;
+        private int mappedDeviceCount;
+        private int mappingDeviceTotal;
+        private DateTime lastMappingUpdate = DateTime.MinValue;
+
+        private class DevicePortBinding
+        {
+            public NetworkDevice Device { get; set; }
+            public string MacAddress { get; set; }
+            public int VlanId { get; set; }
+        }
 
         // Класс для хранения истории трафика порта
         private class PortTrafficData
@@ -46,7 +70,7 @@ namespace NetworkMonitor
 
             public PortTile()
             {
-                BorderColor = Color.FromArgb(215, 225, 236);
+                BorderColor = ThemeManager.PortIdleBorder;
                 SetStyle(ControlStyles.AllPaintingInWmPaint |
                          ControlStyles.OptimizedDoubleBuffer |
                          ControlStyles.UserPaint |
@@ -102,11 +126,13 @@ namespace NetworkMonitor
             }
         }
 
-        public SwitchPanelForm(string switchAddress, string switchName = "", string community = "public")
+        public SwitchPanelForm(string switchAddress, string switchName = "", string community = "public",
+            IList<NetworkDevice> monitoredDevices = null)
         {
             this.switchAddress = switchAddress;
             this.switchName = string.IsNullOrEmpty(switchName) ? switchAddress : switchName;
             this.communityString = community;
+            this.monitoredDevices = monitoredDevices ?? new List<NetworkDevice>();
             this.ports = new List<SwitchPort>();
             this.portNumbers = new List<int>();
             this.totalPorts = 0;
@@ -114,6 +140,8 @@ namespace NetworkMonitor
             this.lastUpdateTime = DateTime.Now;
 
             InitializeComponent();
+            ThemeManager.ApplyDialog(this);
+            ApplyThemeColors();
             ThemeManager.StyleSecondaryButton(btnRefresh);
             ThemeManager.StyleSecondaryButton(btnClose);
             UpdateTitleLabels();
@@ -131,6 +159,32 @@ namespace NetworkMonitor
                     System.Diagnostics.Debug.WriteLine($"Ошибка инициализации панели: {ex.Message}");
                 }
             };
+        }
+
+        private void ApplyThemeColors()
+        {
+            if (!ThemeManager.IsDark)
+            {
+                // Светлая тема сохраняет исходные цвета Designer-файла.
+                this.BackColor = Color.FromArgb(244, 247, 251);
+                lblTitle.ForeColor = Color.FromArgb(44, 62, 80);
+                lblAddress.ForeColor = Color.FromArgb(52, 73, 94);
+                lblMapping.ForeColor = Color.FromArgb(100, 116, 139);
+                lblPortInfo.ForeColor = Color.FromArgb(75, 85, 99);
+                lblStatus.ForeColor = Color.FromArgb(47, 111, 237);
+                portsContainer.BackColor = Color.FromArgb(237, 241, 245);
+                footerSeparator.BackColor = Color.FromArgb(226, 232, 240);
+                return;
+            }
+
+            this.BackColor = ThemeManager.Background;
+            lblTitle.ForeColor = ThemeManager.Text;
+            lblAddress.ForeColor = ThemeManager.Text2;
+            lblMapping.ForeColor = ThemeManager.Muted;
+            lblPortInfo.ForeColor = ThemeManager.Text2;
+            lblStatus.ForeColor = ThemeManager.Accent;
+            portsContainer.BackColor = ThemeManager.Well;
+            footerSeparator.BackColor = ThemeManager.Line;
         }
 
         private void UpdateTitleLabels()
@@ -237,6 +291,8 @@ namespace NetworkMonitor
             lblTitle.Visible = false;
             lblAddress.Visible = false;
             lblStatus.Visible = false;
+            lblMapping.Visible = false;
+            lblPortInfo.Visible = false;
             portsContainer.Visible = false;
             footerSeparator.Visible = false;
             btnRefresh.Visible = false;
@@ -292,6 +348,8 @@ namespace NetworkMonitor
             lblTitle.Visible = true;
             lblAddress.Visible = true;
             lblStatus.Visible = true;
+            lblMapping.Visible = true;
+            lblPortInfo.Visible = true;
             portsContainer.Visible = true;
             footerSeparator.Visible = true;
             btnRefresh.Visible = true;
@@ -321,11 +379,12 @@ namespace NetworkMonitor
                 - (columns - 1) * gap;
             int portSize = Math.Max(45, Math.Min(58, availableWidth / columns));
 
+            int portHeight = GetPortTileHeight(portSize);
             int totalWidth = columns * portSize + (columns - 1) * gap;
-            int totalHeight = portSize * 2 + gap;
+            int totalHeight = portHeight * 2 + gap;
             int startX = Math.Max(padding,
                 (portsContainer.ClientSize.Width - totalWidth) / 2);
-            int startY = Math.Max(padding,
+            int startY = Math.Max(6,
                 (portsContainer.ClientSize.Height - totalHeight) / 2);
 
             for (int i = 0; i < numbers.Count; i++)
@@ -335,7 +394,7 @@ namespace NetworkMonitor
                 int positionInPair = i % 2;
 
                 int x = startX + (pairNumber * (portSize + gap));
-                int y = startY + (positionInPair * (portSize + gap));
+                int y = startY + (positionInPair * (portHeight + gap));
 
                 CreatePortControl(portNumber, x, y, portSize);
             }
@@ -343,13 +402,21 @@ namespace NetworkMonitor
             HideLoadingMessage();
         }
 
+        private static int GetPortTileHeight(int size)
+        {
+            // Плитки шириной от 52 px показывают имя устройства в две строки.
+            return size >= 52 ? size + 16 : size + 10;
+        }
+
         private void CreatePortControl(int portNumber, int x, int y, int size)
         {
+            int height = GetPortTileHeight(size);
+
             var portPanel = new PortTile();
             portPanel.Location = new Point(x, y);
-            portPanel.Size = new Size(size, size);
-            portPanel.BackColor = Color.White;
-            portPanel.BorderColor = Color.FromArgb(219, 227, 236);
+            portPanel.Size = new Size(size, height);
+            portPanel.BackColor = ThemeManager.PortIdleBackground;
+            portPanel.BorderColor = ThemeManager.PortIdleBorder;
             portPanel.Tag = portNumber;
             portPanel.Cursor = Cursors.Hand;
 
@@ -358,9 +425,9 @@ namespace NetworkMonitor
             lblPortNumber.Name = "lblPortNumber";
             lblPortNumber.Text = portNumber.ToString();
             lblPortNumber.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblPortNumber.ForeColor = ThemeManager.Faint;
+            lblPortNumber.ForeColor = ThemeManager.PortNumberDown;
             lblPortNumber.BackColor = Color.Transparent;
-            lblPortNumber.Location = new Point(0, 5);
+            lblPortNumber.Location = new Point(0, 3);
             lblPortNumber.Size = new Size(size, 13);
             lblPortNumber.TextAlign = ContentAlignment.MiddleCenter;
             portPanel.Controls.Add(lblPortNumber);
@@ -368,7 +435,7 @@ namespace NetworkMonitor
             // Индикатор статуса (круглый)
             var statusIndicator = new Panel();
             statusIndicator.Name = "statusIndicator";
-            statusIndicator.Location = new Point(size - 14, 7);
+            statusIndicator.Location = new Point(size - 14, 5);
             statusIndicator.Size = new Size(8, 8);
             statusIndicator.BackColor = ThemeManager.Red;
             statusIndicator.Tag = portNumber;
@@ -379,14 +446,35 @@ namespace NetworkMonitor
             }
             portPanel.Controls.Add(statusIndicator);
 
+            // Устройство, подключённое к порту (определяется по MAC-таблице).
+            // При маленьких плитках места нет — остаётся только подсказка.
+            Label lblDevice = null;
+            if (size >= 52)
+            {
+                lblDevice = new Label();
+                lblDevice.Name = "lblDevice";
+                lblDevice.Text = string.Empty;
+                lblDevice.Font = new Font("Segoe UI", 6f, FontStyle.Bold);
+                lblDevice.ForeColor = ThemeManager.Accent;
+                lblDevice.BackColor = Color.Transparent;
+                lblDevice.Location = new Point(1, 16);
+                lblDevice.Size = new Size(size - 2, 22);
+                lblDevice.TextAlign = ContentAlignment.MiddleCenter;
+                lblDevice.AutoEllipsis = false;
+                lblDevice.UseMnemonic = false;
+                lblDevice.Visible = false;
+                lblDevice.Tag = portNumber;
+                portPanel.Controls.Add(lblDevice);
+            }
+
             // Скорость (уменьшенный шрифт)
             var lblSpeed = new Label();
             lblSpeed.Name = "lblSpeed";
             lblSpeed.Text = "Down";
             lblSpeed.Font = new Font("Segoe UI", 6.5f);
-            lblSpeed.ForeColor = Color.FromArgb(148, 163, 184);
+            lblSpeed.ForeColor = ThemeManager.PortSpeedDown;
             lblSpeed.BackColor = Color.Transparent;
-            lblSpeed.Location = new Point(2, size - 29);
+            lblSpeed.Location = new Point(2, height - 27);
             lblSpeed.Size = new Size(size - 4, 11);
             lblSpeed.TextAlign = ContentAlignment.MiddleCenter;
             lblSpeed.Tag = portNumber;
@@ -397,9 +485,9 @@ namespace NetworkMonitor
             lblUsage.Name = "lblUsage";
             lblUsage.Text = "0 %";
             lblUsage.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-            lblUsage.ForeColor = Color.FromArgb(148, 163, 184);
+            lblUsage.ForeColor = ThemeManager.PortUsageDown;
             lblUsage.BackColor = Color.Transparent;
-            lblUsage.Location = new Point(2, size - 17);
+            lblUsage.Location = new Point(2, height - 15);
             lblUsage.Size = new Size(size - 4, 13);
             lblUsage.TextAlign = ContentAlignment.MiddleCenter;
             lblUsage.Tag = portNumber;
@@ -408,13 +496,26 @@ namespace NetworkMonitor
             // Двойной клик для информации
             portPanel.MouseDoubleClick += PortPanel_MouseDoubleClick;
 
+            // Одиночный клик — полная строка с устройствами под таблицей портов
+            portPanel.MouseClick += PortControl_MouseClick;
+
             // Для дочерних элементов отключаем обработку событий мыши
             lblPortNumber.MouseDoubleClick += PortPanel_MouseDoubleClick;
             statusIndicator.MouseDoubleClick += PortPanel_MouseDoubleClick;
             lblSpeed.MouseDoubleClick += PortPanel_MouseDoubleClick;
             lblUsage.MouseDoubleClick += PortPanel_MouseDoubleClick;
+            if (lblDevice != null)
+                lblDevice.MouseDoubleClick += PortPanel_MouseDoubleClick;
+
+            lblPortNumber.MouseClick += PortControl_MouseClick;
+            statusIndicator.MouseClick += PortControl_MouseClick;
+            lblSpeed.MouseClick += PortControl_MouseClick;
+            lblUsage.MouseClick += PortControl_MouseClick;
+            if (lblDevice != null)
+                lblDevice.MouseClick += PortControl_MouseClick;
 
             portsContainer.Controls.Add(portPanel);
+            ApplyPortTooltip(portPanel, $"Порт {portNumber}");
 
             // Добавляем в коллекцию портов
             ports.Add(new SwitchPort
@@ -477,12 +578,14 @@ namespace NetworkMonitor
                     // Первоначальное получение данных
                     await GetRealPortsData();
                     InitializeTrafficHistory();
+                    await RefreshDeviceMappingAsync(true);
                 }
                 else
                 {
                     // Последующие обновления с расчетом загрузки
                     await GetRealPortsData();
                     await UpdatePortUsage();
+                    await RefreshDeviceMappingAsync(false);
                 }
 
                 if (IsDisposed)
@@ -555,6 +658,347 @@ namespace NetworkMonitor
             {
                 throw new Exception($"Ошибка получения SNMP данных: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Сопоставляет устройства из списка мониторинга с портами коммутатора:
+        /// берёт MAC-таблицу коммутатора (FDB), определяет MAC каждого устройства
+        /// через ARP и строит карту "порт -> устройства".
+        /// </summary>
+        private async Task RefreshDeviceMappingAsync(bool force)
+        {
+            if (monitoredDevices.Count == 0)
+            {
+                UpdateMappingLabel();
+                return;
+            }
+
+            if (mappingBusy)
+                return;
+
+            // MAC-таблица меняется медленно: нет смысла обходить её каждые 5 секунд.
+            if (!force && (DateTime.Now - lastMappingUpdate).TotalSeconds < 60)
+                return;
+
+            mappingBusy = true;
+            UpdateMappingLabel();
+
+            try
+            {
+                if (force)
+                    deviceMacCache.Clear();
+
+                var macTableTask = SNMPHelper.GetMacTableAsync(switchAddress, communityString);
+                var arpTableTask = SNMPHelper.GetIpMacTableAsync(switchAddress, communityString);
+
+                var macTable = await macTableTask;
+                macTableAvailable = macTable.Available;
+
+                Dictionary<string, string> switchArp;
+                try
+                {
+                    switchArp = await arpTableTask;
+                }
+                catch
+                {
+                    switchArp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                }
+
+                var macToEntry = new Dictionary<string, MacTableEntry>(StringComparer.OrdinalIgnoreCase);
+                var macCounts = new Dictionary<int, int>();
+
+                foreach (var entry in macTable.Entries)
+                {
+                    if (!macToEntry.ContainsKey(entry.MacAddress))
+                        macToEntry[entry.MacAddress] = entry;
+
+                    macCounts.TryGetValue(entry.IfIndex, out int count);
+                    macCounts[entry.IfIndex] = count + 1;
+                }
+
+                var targets = monitoredDevices
+                    .Where(d => d != null && !string.IsNullOrWhiteSpace(d.Address))
+                    .Where(d => !string.Equals(d.Address, switchAddress, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                mappingDeviceTotal = targets.Count;
+
+                // ARP-запросы выполняем параллельно, чтобы панель не подвисала
+                // на устройствах, которые не отвечают.
+                var resolveTasks = targets.Select(device => Task.Run(() =>
+                {
+                    if (deviceMacCache.TryGetValue(device.Address, out string cached) &&
+                        !string.IsNullOrEmpty(cached))
+                    {
+                        return new KeyValuePair<NetworkDevice, string>(device, cached);
+                    }
+
+                    string mac = ResolveDeviceMac(device.Address, switchArp);
+                    return new KeyValuePair<NetworkDevice, string>(device, mac);
+                })).ToArray();
+
+                var resolved = await Task.WhenAll(resolveTasks);
+
+                var bindings = new Dictionary<int, List<DevicePortBinding>>();
+                int mapped = 0;
+
+                foreach (var pair in resolved)
+                {
+                    var device = pair.Key;
+                    string mac = pair.Value;
+
+                    if (string.IsNullOrEmpty(mac))
+                        continue;
+
+                    deviceMacCache[device.Address] = mac;
+
+                    if (!macToEntry.TryGetValue(mac, out MacTableEntry macEntry))
+                        continue;
+
+                    if (!bindings.TryGetValue(macEntry.IfIndex, out List<DevicePortBinding> list))
+                    {
+                        list = new List<DevicePortBinding>();
+                        bindings[macEntry.IfIndex] = list;
+                    }
+
+                    if (list.Any(b => string.Equals(b.Device.Address, device.Address,
+                            StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    list.Add(new DevicePortBinding
+                    {
+                        Device = device,
+                        MacAddress = mac,
+                        VlanId = macEntry.VlanId
+                    });
+                    mapped++;
+                }
+
+                portDevices.Clear();
+                foreach (var pair in bindings)
+                    portDevices[pair.Key] = pair.Value;
+
+                portMacCounts.Clear();
+                foreach (var pair in macCounts)
+                    portMacCounts[pair.Key] = pair.Value;
+
+                mappedDeviceCount = mapped;
+                lastMappingUpdate = DateTime.Now;
+            }
+            catch (Exception ex)
+            {
+                macTableAvailable = false;
+                System.Diagnostics.Debug.WriteLine($"Ошибка определения устройств на портах: {ex.Message}");
+            }
+            finally
+            {
+                mappingBusy = false;
+                UpdateMappingLabel();
+            }
+        }
+
+        private static string ResolveDeviceMac(string address, Dictionary<string, string> switchArp)
+        {
+            IPAddress ip = MacAddressResolver.ResolveIPv4(address);
+            if (ip == null)
+                return null;
+
+            if (switchArp != null &&
+                switchArp.TryGetValue(ip.ToString(), out string switchMac) &&
+                !string.IsNullOrEmpty(switchMac))
+            {
+                return switchMac;
+            }
+
+            return MacAddressResolver.Resolve(ip);
+        }
+
+        private void UpdateMappingLabel()
+        {
+            if (lblMapping == null)
+                return;
+
+            if (monitoredDevices.Count == 0)
+            {
+                lblMapping.Text = string.Empty;
+                return;
+            }
+
+            if (mappingBusy)
+            {
+                lblMapping.Text = "Устройства: определение…";
+                lblMapping.ForeColor = ThemeManager.Faint;
+                return;
+            }
+
+            if (!macTableAvailable)
+            {
+                lblMapping.Text = "Устройства: MAC-таблица недоступна";
+                lblMapping.ForeColor = ThemeManager.Amber;
+                return;
+            }
+
+            lblMapping.Text = $"Определено на портах: {mappedDeviceCount} из {mappingDeviceTotal}";
+            lblMapping.ForeColor = mappedDeviceCount > 0 ? ThemeManager.Accent : ThemeManager.Faint;
+        }
+
+        private string BuildPortDeviceShortText(int portNumber, SwitchPort port)
+        {
+            if (!port.IsUp)
+                return string.Empty;
+
+            if (!portDevices.TryGetValue(portNumber, out List<DevicePortBinding> list) || list.Count == 0)
+                return string.Empty;
+
+            int macCount = portMacCounts.TryGetValue(portNumber, out int count) ? count : 0;
+            if (macCount > UplinkMacThreshold)
+                return "Магистраль";
+
+            if (list.Count == 1)
+                return list[0].Device.Name;
+
+            return $"{list[0].Device.Name} +{list.Count - 1}";
+        }
+
+        private string BuildPortTooltip(int portNumber, SwitchPort port)
+        {
+            var builder = new StringBuilder();
+            builder.AppendLine($"Порт {port.PortNumber}: {port.PortName}");
+            builder.AppendLine($"Статус: {port.StatusText}, {port.SpeedText}");
+            builder.Append(BuildPortDevicesDetails(portNumber));
+            return builder.ToString();
+        }
+
+        private string BuildPortDevicesDetails(int portNumber)
+        {
+            if (!portDevices.TryGetValue(portNumber, out List<DevicePortBinding> list) || list.Count == 0)
+                return "Устройства на порту: не определены";
+
+            int macCount = portMacCounts.TryGetValue(portNumber, out int count) ? count : 0;
+            var builder = new StringBuilder();
+
+            if (macCount > UplinkMacThreshold)
+            {
+                builder.AppendLine($"Магистраль: изучено {macCount} MAC-адресов");
+                builder.AppendLine("(устройства могут быть подключены через другой коммутатор)");
+            }
+
+            builder.AppendLine("Устройства на порту:");
+            foreach (var binding in list)
+            {
+                string vlan = binding.VlanId > 0 ? $", VLAN {binding.VlanId}" : string.Empty;
+                builder.AppendLine(
+                    $"  • {binding.Device.Name} ({binding.Device.Address}) — {binding.MacAddress}{vlan}");
+            }
+
+            return builder.ToString().TrimEnd();
+        }
+
+        private void ApplyPortTooltip(Panel portPanel, string text)
+        {
+            if (portToolTip == null || portPanel == null)
+                return;
+
+            portToolTip.SetToolTip(portPanel, text);
+            foreach (Control child in portPanel.Controls)
+                portToolTip.SetToolTip(child, text);
+        }
+
+        /// <summary>
+        /// Переносит имя устройства на две строки по ширине плитки,
+        /// чтобы длинные названия не превращались в «Сервер Pr...».
+        /// </summary>
+        private static string WrapDeviceName(string name, Font font, int maxWidth)
+        {
+            if (string.IsNullOrEmpty(name) || maxWidth <= 0)
+                return name ?? string.Empty;
+
+            if (TextRenderer.MeasureText(name, font).Width <= maxWidth)
+                return name;
+
+            string[] words = name.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length > 1)
+            {
+                for (int i = words.Length - 1; i >= 1; i--)
+                {
+                    string line1 = string.Join(" ", words, 0, i);
+                    if (TextRenderer.MeasureText(line1, font).Width > maxWidth)
+                        continue;
+
+                    string line2 = string.Join(" ", words, i, words.Length - i);
+                    return line1 + "\n" + Ellipsize(line2, font, maxWidth);
+                }
+            }
+
+            // Одно длинное слово: переносим по символам.
+            int cut = name.Length;
+            while (cut > 1 && TextRenderer.MeasureText(name.Substring(0, cut), font).Width > maxWidth)
+                cut--;
+
+            string first = name.Substring(0, cut);
+            string rest = name.Substring(cut).TrimStart();
+            return rest.Length == 0
+                ? first
+                : first + "\n" + Ellipsize(rest, font, maxWidth);
+        }
+
+        private static string Ellipsize(string text, Font font, int maxWidth)
+        {
+            if (string.IsNullOrEmpty(text) || TextRenderer.MeasureText(text, font).Width <= maxWidth)
+                return text;
+
+            string trimmed = text;
+            while (trimmed.Length > 0 &&
+                   TextRenderer.MeasureText(trimmed + "…", font).Width > maxWidth)
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - 1);
+            }
+
+            return trimmed + "…";
+        }
+
+        /// <summary>
+        /// Полная строка о порте и подключённых к нему устройствах
+        /// для области под таблицей портов.
+        /// </summary>
+        private string BuildPortInfoLine(int portNumber, SwitchPort port)
+        {
+            var builder = new StringBuilder();
+            builder.Append($"Порт {port.PortNumber} · {port.PortName} · {port.StatusText}");
+            if (port.IsUp)
+                builder.Append($", {port.SpeedText}");
+
+            if (portDevices.TryGetValue(portNumber, out List<DevicePortBinding> list) && list.Count > 0)
+            {
+                int macCount = portMacCounts.TryGetValue(portNumber, out int count) ? count : 0;
+                if (macCount > UplinkMacThreshold)
+                    builder.Append($" · магистраль ({macCount} MAC)");
+
+                builder.Append(" · ");
+                builder.Append(string.Join("; ",
+                    list.Select(b => $"{b.Device.Name} ({b.Device.Address})")));
+            }
+            else
+            {
+                builder.Append(" · устройства не определены");
+            }
+
+            return builder.ToString();
+        }
+
+        private void PortControl_MouseClick(object sender, MouseEventArgs e)
+        {
+            Control control = sender as Control;
+            Panel portPanel = control as Panel ?? control.Parent as Panel;
+
+            if (portPanel == null || !(portPanel.Tag is int portNumber))
+                return;
+
+            var port = ports.FirstOrDefault(p => p.PortNumber == portNumber);
+            if (port == null || lblPortInfo == null)
+                return;
+
+            lblPortInfo.Text = BuildPortInfoLine(portNumber, port);
         }
 
         private async Task UpdatePortUsage()
@@ -713,23 +1157,23 @@ namespace NetworkMonitor
                         Color border;
                         if (!port.IsUp)
                         {
-                            background = Color.White;
-                            border = Color.FromArgb(219, 227, 236);
+                            background = ThemeManager.PortIdleBackground;
+                            border = ThemeManager.PortIdleBorder;
                         }
                         else if (totalUsage > 80)
                         {
-                            background = Color.FromArgb(255, 225, 225);
-                            border = Color.FromArgb(240, 182, 182);
+                            background = ThemeManager.PortHighBackground;
+                            border = ThemeManager.PortHighBorder;
                         }
                         else if (totalUsage > 50)
                         {
-                            background = Color.FromArgb(255, 244, 214);
-                            border = Color.FromArgb(238, 214, 154);
+                            background = ThemeManager.PortMediumBackground;
+                            border = ThemeManager.PortMediumBorder;
                         }
                         else
                         {
-                            background = Color.FromArgb(220, 247, 230);
-                            border = Color.FromArgb(183, 230, 201);
+                            background = ThemeManager.PortLowBackground;
+                            border = ThemeManager.PortLowBorder;
                         }
 
                         portPanel.BackColor = background;
@@ -745,15 +1189,15 @@ namespace NetworkMonitor
                             .OfType<Label>().FirstOrDefault();
                         if (lblPortNumber != null)
                             lblPortNumber.ForeColor = port.IsUp
-                                ? Color.FromArgb(37, 50, 68)
-                                : ThemeManager.Faint;
+                                ? ThemeManager.PortNumberUp
+                                : ThemeManager.PortNumberDown;
 
                         // Обновляем индикатор статуса
                         var statusIndicator = portPanel.Controls.Find("statusIndicator", false)
                             .OfType<Panel>().FirstOrDefault();
                         if (statusIndicator != null)
                             statusIndicator.BackColor = port.IsUp
-                                ? Color.FromArgb(34, 197, 94)
+                                ? ThemeManager.PortStatusUp
                                 : ThemeManager.Red;
 
                         // Обновляем скорость
@@ -763,8 +1207,8 @@ namespace NetworkMonitor
                         {
                             lblSpeed.Text = port.IsUp ? $"{port.SpeedMbps} M" : "Down";
                             lblSpeed.ForeColor = port.IsUp
-                                ? Color.FromArgb(75, 91, 110)
-                                : Color.FromArgb(148, 163, 184);
+                                ? ThemeManager.PortSpeedUp
+                                : ThemeManager.PortSpeedDown;
                         }
 
                         // Обновляем загрузку
@@ -774,11 +1218,24 @@ namespace NetworkMonitor
                         {
                             lblUsage.Text = port.IsUp ? $"{totalUsage:F1} %" : "0 %";
                             lblUsage.ForeColor = !port.IsUp
-                                ? Color.FromArgb(148, 163, 184)
+                                ? ThemeManager.PortUsageDown
                                 : totalUsage > 80
-                                    ? Color.FromArgb(180, 35, 35)
-                                    : Color.FromArgb(51, 65, 85);
+                                    ? ThemeManager.PortUsageHigh
+                                    : ThemeManager.PortUsageUp;
                         }
+
+                        // Устройство на порту (имя видно на плитке, полный
+                        // список — в подсказке и в окне по двойному клику).
+                        var lblDevice = portPanel.Controls.Find("lblDevice", false)
+                            .OfType<Label>().FirstOrDefault();
+                        if (lblDevice != null)
+                        {
+                            string deviceText = BuildPortDeviceShortText(portNumber, port);
+                            lblDevice.Text = WrapDeviceName(deviceText, lblDevice.Font, lblDevice.Width);
+                            lblDevice.Visible = !string.IsNullOrEmpty(deviceText);
+                        }
+
+                        ApplyPortTooltip(portPanel, BuildPortTooltip(portNumber, port));
                     }
                 }
             }
@@ -801,6 +1258,11 @@ namespace NetworkMonitor
             try
             {
                 await RefreshPortsStatus();
+
+                // Ручное обновление заново определяет устройства на портах
+                // (сбрасывает кэш ARP).
+                await RefreshDeviceMappingAsync(true);
+                UpdatePortsDisplay();
             }
             catch (Exception ex)
             {
@@ -865,7 +1327,8 @@ namespace NetworkMonitor
                                    $"Загрузка исходящая: {outUsage:F2}%\n" +
                                    $"Общая загрузка: {Math.Max(inUsage, outUsage):F2}%\n" +
                                    $"Счетчик входящего трафика: {inOctets} octets\n" +
-                                   $"Счетчик исходящего трафика: {outOctets} octets";
+                                   $"Счетчик исходящего трафика: {outOctets} octets\n\n" +
+                                   BuildPortDevicesDetails(portNumber);
 
                     MessageBox.Show(message, $"Информация о порте {portNumber}",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);

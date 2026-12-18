@@ -15,6 +15,8 @@ namespace NetworkMonitor
         private ContextMenuStrip trayMenu;
         private ContextMenuStrip deviceMenu;
         private ToolStripMenuItem pauseMonitoringItem;
+        private ToolStripMenuItem themeMenuItem;
+        private bool themeHooksAttached;
         private Timer monitoringTimer;
         private List<NetworkDevice> devices;
         private BindingList<NetworkDevice> visibleDevices;
@@ -35,6 +37,7 @@ namespace NetworkMonitor
         public MainForm()
         {
             EnsureSettingsAreLoaded();
+            ThemeManager.Initialize(Properties.Settings.Default.DarkTheme);
             InitializeComponent();
             InitializeTrayIcon();
             InitializeMonitoring();
@@ -42,6 +45,7 @@ namespace NetworkMonitor
             InitializeVkNotifier();
             InitializeDataGridViewEvents();
             ApplyTheme();
+            ThemeManager.ThemeChanged += OnThemeChanged;
             LoadWindowSettings();
             // Устанавливаем заголовок с версией
             this.Text = $"Мониторинг сети v{GetApplicationVersion()}";
@@ -73,6 +77,7 @@ namespace NetworkMonitor
 
         /// <summary>
         /// Оформление главного окна в стиле утверждённого макета.
+        /// Вызывается при запуске и при переключении темы.
         /// </summary>
         private void ApplyTheme()
         {
@@ -83,16 +88,37 @@ namespace NetworkMonitor
             this.ResizeRedraw = true;
 
             sidePanel.BackColor = ThemeManager.Surface;
-            EnableDoubleBuffering(sidePanel);
-            sidePanel.Paint += sidePanel_Paint;
-            sidePanel.Resize += (s, e) => sidePanel.Invalidate();
-
             headerPanel.BackColor = ThemeManager.Surface;
-            EnableDoubleBuffering(headerPanel);
-            headerPanel.Paint += headerPanel_Paint;
-            headerPanel.Resize += (s, e) => headerPanel.Invalidate();
+            gridPanel.BackColor = ThemeManager.Surface;
 
-            filterBar.SelectedFilterChanged += filterBar_SelectedFilterChanged;
+            if (!themeHooksAttached)
+            {
+                themeHooksAttached = true;
+
+                EnableDoubleBuffering(sidePanel);
+                sidePanel.Paint += sidePanel_Paint;
+                sidePanel.Resize += (s, e) => sidePanel.Invalidate();
+
+                EnableDoubleBuffering(headerPanel);
+                headerPanel.Paint += headerPanel_Paint;
+                headerPanel.Resize += (s, e) => headerPanel.Invalidate();
+
+                filterBar.SelectedFilterChanged += filterBar_SelectedFilterChanged;
+
+                // Карточка таблицы с такими же скруглёнными углами, как у панели.
+                EnableDoubleBuffering(gridPanel);
+                gridPanel.Paint += gridPanel_Paint;
+                gridPanel.Resize += (s, e) =>
+                {
+                    ApplyGridPanelRegion();
+                    gridPanel.Invalidate();
+                };
+                dataGridViewDevices.Resize += (s, e) =>
+                {
+                    ApplyRoundedRegion(dataGridViewDevices, SidePanelRadius - 1);
+                    dataGridViewDevices.Invalidate();
+                };
+            }
 
             lblBrandName.ForeColor = ThemeManager.Text;
             lblBrandSub.ForeColor = ThemeManager.Faint;
@@ -111,29 +137,70 @@ namespace NetworkMonitor
             ConfigureServiceButton(btnNetworkScanner, PanelIcons.Scan);
             ConfigureServiceButton(btnTelegrammSet, PanelIcons.Bell);
             ConfigureServiceButton(btnExportImport, PanelIcons.Swap);
+            ConfigureThemeButton(btnTheme);
             ConfigureRefreshButton(btnRefresh);
             ConfigureEventLogButton(btnEventLog);
 
             ThemeManager.StyleDataGridView(dataGridViewDevices);
             dataGridViewDevices.BorderStyle = BorderStyle.None;
-
-            // Карточка таблицы с такими же скруглёнными углами, как у панели.
-            EnableDoubleBuffering(gridPanel);
-            gridPanel.Paint += gridPanel_Paint;
-            gridPanel.Resize += (s, e) =>
-            {
-                ApplyGridPanelRegion();
-                gridPanel.Invalidate();
-            };
-            dataGridViewDevices.Resize += (s, e) =>
-            {
-                ApplyRoundedRegion(dataGridViewDevices, SidePanelRadius - 1);
-                dataGridViewDevices.Invalidate();
-            };
+            ApplyGridColumnTheme();
             ApplyGridPanelRegion();
+
+            ThemeManager.ApplyTitleBar(this);
+
+            if (trayMenu != null)
+                ThemeManager.ApplyMenu(trayMenu);
+            if (themeMenuItem != null)
+                themeMenuItem.Checked = ThemeManager.IsDark;
+
+            sidePanel.Invalidate();
+            headerPanel.Invalidate();
+            gridPanel.Invalidate();
+            filterBar.Invalidate();
+            dataGridViewDevices.Invalidate();
 
             UpdateFilterCounts();
             UpdateLastUpdatedLabel();
+        }
+
+        /// <summary>
+        /// Цвета колонок таблицы устройств для текущей темы.
+        /// Шрифты и оформление колонок задаются при их создании.
+        /// </summary>
+        private void ApplyGridColumnTheme()
+        {
+            foreach (DataGridViewColumn column in dataGridViewDevices.Columns)
+            {
+                switch (column.Name)
+                {
+                    case "NumberColumn":
+                        column.DefaultCellStyle.ForeColor = ThemeManager.Faint;
+                        break;
+                    case "NameColumn":
+                        column.DefaultCellStyle.ForeColor = ThemeManager.Text;
+                        break;
+                    case "AddressColumn":
+                        column.DefaultCellStyle.ForeColor = ThemeManager.Muted;
+                        break;
+                    case "LastCheckColumn":
+                        column.DefaultCellStyle.ForeColor = ThemeManager.Faint;
+                        break;
+                }
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ThemeManager.ApplyTitleBar(this);
+        }
+
+        private void OnThemeChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+                return;
+
+            ApplyTheme();
         }
 
         /// <summary>
@@ -211,7 +278,7 @@ namespace NetworkMonitor
             ConfigurePanelIconButton(button, PanelIcons.Trash, true);
             button.BackColor = ThemeManager.RedSoft;
             button.FlatAppearance.BorderColor = ThemeManager.RedBorder;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(254, 226, 226);
+            button.FlatAppearance.MouseOverBackColor = ThemeManager.RedSoftHover;
             button.FlatAppearance.MouseDownBackColor = ThemeManager.RedBorder;
             button.Font = ThemeManager.NavSmallFont;
             button.IconLeft = 13;
@@ -238,7 +305,7 @@ namespace NetworkMonitor
             button.FlatAppearance.BorderSize = 1;
             button.FlatAppearance.BorderColor = ThemeManager.Line;
             button.FlatAppearance.MouseOverBackColor = ThemeManager.Surface3;
-            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(226, 236, 250);
+            button.FlatAppearance.MouseDownBackColor = ThemeManager.AccentSoftSubtle;
             button.BackColor = ThemeManager.Surface2;
             button.ForeColor = ThemeManager.Text2;
             button.UseVisualStyleBackColor = false;
@@ -253,6 +320,16 @@ namespace NetworkMonitor
             button.Rounded = true;
             button.CornerRadius = 8;
             button.Padding = new Padding(32, 0, 0, 0);
+        }
+
+        private static void ConfigureThemeButton(PanelIconButton button)
+        {
+            if (button == null)
+                return;
+
+            ConfigureServiceButton(
+                button, ThemeManager.IsDark ? PanelIcons.Sun : PanelIcons.Moon);
+            button.Text = ThemeManager.IsDark ? "Светлая тема" : "Тёмная тема";
         }
 
         private static void ConfigureRefreshButton(PanelIconButton button)
@@ -271,8 +348,8 @@ namespace NetworkMonitor
         {
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = 0;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(219, 234, 254);
-            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(191, 219, 254);
+            button.FlatAppearance.MouseOverBackColor = ThemeManager.AccentSoftHover;
+            button.FlatAppearance.MouseDownBackColor = ThemeManager.AccentSoftPressed;
             button.BackColor = ThemeManager.AccentSoft;
             button.ForeColor = ThemeManager.Accent;
             button.UseVisualStyleBackColor = false;
@@ -662,6 +739,13 @@ namespace NetworkMonitor
             pauseMonitoringItem.CheckOnClick = true;
             pauseMonitoringItem.Click += OnTogglePause;
             trayMenu.Items.Add(pauseMonitoringItem);
+
+            themeMenuItem = new ToolStripMenuItem("Тёмная тема");
+            themeMenuItem.CheckOnClick = true;
+            themeMenuItem.Checked = ThemeManager.IsDark;
+            themeMenuItem.Click += OnToggleTheme;
+            trayMenu.Items.Add(themeMenuItem);
+
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("О программе", null, OnAbout);
             trayMenu.Items.Add("Выход", null, OnExit);
@@ -1457,6 +1541,16 @@ namespace NetworkMonitor
             trayIcon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         }
 
+        private void OnToggleTheme(object sender, EventArgs e)
+        {
+            ThemeManager.SetDark(!ThemeManager.IsDark);
+        }
+
+        private void btnTheme_Click(object sender, EventArgs e)
+        {
+            ThemeManager.SetDark(!ThemeManager.IsDark);
+        }
+
         /// <summary>
         /// Пункт трея «Пауза мониторинга»: останавливает автоматические
         /// проверки, ручная кнопка «Обновить статус» продолжает работать.
@@ -1584,6 +1678,8 @@ namespace NetworkMonitor
                 SaveWindowSettings();
                 return;
             }
+
+            ThemeManager.ThemeChanged -= OnThemeChanged;
             base.OnFormClosing(e);
         }
 
@@ -1843,7 +1939,7 @@ namespace NetworkMonitor
             {
                 label = "Ожидание";
                 background = ThemeManager.GraySoft;
-                foreground = Color.FromArgb(107, 124, 144);
+                foreground = ThemeManager.GrayText;
             }
             else if (device.IsAvailable)
             {
@@ -2458,6 +2554,7 @@ namespace NetworkMonitor
             menu.Items.Add(new ToolStripSeparator());
 
             var deleteItem = new ToolStripMenuItem("Удалить устройство");
+            deleteItem.Tag = "danger";
             deleteItem.ForeColor = ThemeManager.Red;
             deleteItem.Click += (s, e) =>
             {
@@ -2466,6 +2563,7 @@ namespace NetworkMonitor
             };
             menu.Items.Add(deleteItem);
 
+            ThemeManager.ApplyMenu(menu);
             menu.Show(Cursor.Position);
         }
 
@@ -2481,7 +2579,13 @@ namespace NetworkMonitor
 
                 string community = string.IsNullOrEmpty(device.SnmpCommunity) ? "public" : device.SnmpCommunity;
 
-                using (var switchForm = new SwitchPanelForm(device.Address, device.Name, community))
+                // Передаём снимок списка устройств: панель сопоставит их
+                // с портами по MAC-таблице коммутатора и ARP.
+                var monitoredDevices = devices != null
+                    ? devices.ToList()
+                    : new List<NetworkDevice>();
+
+                using (var switchForm = new SwitchPanelForm(device.Address, device.Name, community, monitoredDevices))
                 {
                     switchForm.ShowDialog();
                 }

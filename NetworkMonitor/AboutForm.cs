@@ -13,6 +13,7 @@ namespace NetworkMonitor
             InitializeComponent();
             ThemeManager.ApplyDialog(this);
             ThemeManager.StyleSecondaryButton(btnClose);
+            panelHeader.BackColor = ThemeManager.BrandHeader;
             panelFooter.BackColor = ThemeManager.Surface3;
             InitializeAppInfo();
         }

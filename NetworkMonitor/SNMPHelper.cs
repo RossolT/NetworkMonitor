@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -32,6 +33,14 @@ namespace NetworkMonitor
         // Дополнительные OIDs для информации о портах
         public const string OID_IF_LAST_CHANGE = "1.3.6.1.2.1.2.2.1.9"; // Время последнего изменения статуса
         public const string OID_IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7"; // Административный статус
+
+        // MAC-таблица коммутатора (BRIDGE-MIB / Q-BRIDGE-MIB)
+        public const string OID_DOT1D_TP_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"; // MAC -> bridge port
+        public const string OID_DOT1D_BASE_PORT_IF_INDEX = "1.3.6.1.2.1.17.1.4.1.2"; // bridge port -> ifIndex
+        public const string OID_DOT1Q_TP_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"; // VLAN + MAC -> bridge port
+
+        // ARP-таблица (на L3-коммутаторах и маршрутизаторах)
+        public const string OID_IP_NET_TO_MEDIA_PHYS_ADDRESS = "1.3.6.1.2.1.4.22.1.2"; // ifIndex + IP -> MAC
 
         private const int SnmpPort = 161;
         private const int SnmpTimeoutMs = 5000;
@@ -464,6 +473,312 @@ namespace NetworkMonitor
                 return false;
             }
         }
+
+        /// <summary>
+        /// Читает MAC-таблицу коммутатора (FDB): какие MAC-адреса изучены
+        /// на каждом порту. Сначала используется BRIDGE-MIB (dot1d), затем
+        /// Q-BRIDGE-MIB (dot1q) — для коммутаторов с VLAN.
+        /// </summary>
+        public static async Task<MacTableResult> GetMacTableAsync(string address, string community = "public")
+        {
+            var result = new MacTableResult();
+
+            try
+            {
+                // Все три обхода запускаем параллельно: на больших коммутаторах
+                // MAC-таблица может читаться заметное время.
+                var ifMapTask = GetBridgePortIfIndexMapAsync(address, community);
+                var dot1dTask = GetSNMPTableAsync(address, community, OID_DOT1D_TP_FDB_PORT);
+                var dot1qTask = GetSNMPTableAsync(address, community, OID_DOT1Q_TP_FDB_PORT);
+
+                var bridgePortToIfIndex = new Dictionary<int, int>();
+                try
+                {
+                    bridgePortToIfIndex = await ifMapTask;
+                }
+                catch (Exception ex)
+                {
+                    // Без этой таблицы считаем, что bridge port = ifIndex.
+                    System.Diagnostics.Debug.WriteLine($"dot1dBasePortIfIndex недоступен: {ex.Message}");
+                }
+
+                // Сначала dot1d (BRIDGE-MIB), затем dot1q (Q-BRIDGE-MIB):
+                // у dot1q есть номер VLAN, поэтому он имеет приоритет.
+                var merged = new Dictionary<string, MacTableEntry>(StringComparer.OrdinalIgnoreCase);
+                bool anySuccess = false;
+
+                try
+                {
+                    var table = await dot1dTask;
+                    foreach (var entry in ParseDot1dFdbTable(table, bridgePortToIfIndex))
+                    {
+                        if (!merged.ContainsKey(entry.MacAddress))
+                            merged[entry.MacAddress] = entry;
+                    }
+                    anySuccess = true;
+                }
+                catch (Exception ex)
+                {
+                    result.Error = ex.Message;
+                }
+
+                try
+                {
+                    var table = await dot1qTask;
+                    foreach (var entry in ParseDot1qFdbTable(table, bridgePortToIfIndex))
+                    {
+                        merged[entry.MacAddress] = entry;
+                    }
+                    anySuccess = true;
+                }
+                catch (Exception ex)
+                {
+                    result.Error = ex.Message;
+                }
+
+                result.Entries.AddRange(merged.Values);
+                result.Available = anySuccess;
+            }
+            catch (Exception ex)
+            {
+                result.Available = false;
+                result.Error = ex.Message;
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Читает ARP-таблицу коммутатора/маршрутизатора (ipNetToMediaTable):
+        /// IP -> MAC. На обычных L2-коммутаторах таблица обычно пустая.
+        /// </summary>
+        public static async Task<Dictionary<string, string>> GetIpMacTableAsync(string address, string community = "public")
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                var table = await GetSNMPTableAsync(address, community, OID_IP_NET_TO_MEDIA_PHYS_ADDRESS);
+                foreach (var pair in ParseArpTable(table))
+                {
+                    result[pair.Key] = pair.Value;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"ipNetToMediaTable недоступен: {ex.Message}");
+            }
+
+            return result;
+        }
+
+        private static async Task<Dictionary<int, int>> GetBridgePortIfIndexMapAsync(string address, string community)
+        {
+            var map = new Dictionary<int, int>();
+            var table = await GetSNMPTableAsync(address, community, OID_DOT1D_BASE_PORT_IF_INDEX);
+
+            foreach (var variable in table)
+            {
+                var parts = GetOidParts(variable);
+                if (parts.Length == 0)
+                    continue;
+
+                if (int.TryParse(parts[parts.Length - 1], out int bridgePort) &&
+                    int.TryParse(variable.Data.ToString(), out int ifIndex) &&
+                    bridgePort > 0 && ifIndex > 0)
+                {
+                    map[bridgePort] = ifIndex;
+                }
+            }
+
+            return map;
+        }
+
+        /// <summary>
+        /// Разбирает dot1dTpFdbPort: индекс — MAC (6 октетов), значение — bridge port.
+        /// </summary>
+        private static List<MacTableEntry> ParseDot1dFdbTable(
+            IEnumerable<Variable> table, Dictionary<int, int> bridgePortToIfIndex)
+        {
+            var entries = new List<MacTableEntry>();
+
+            foreach (var variable in table)
+            {
+                var parts = GetOidParts(variable);
+                if (parts.Length < 6)
+                    continue;
+
+                string mac = FormatMac(parts, parts.Length - 6, 6);
+                if (!IsUnicastMac(mac))
+                    continue;
+
+                if (!int.TryParse(variable.Data.ToString(), out int bridgePort) || bridgePort <= 0)
+                    continue;
+
+                entries.Add(new MacTableEntry
+                {
+                    MacAddress = mac,
+                    BridgePort = bridgePort,
+                    IfIndex = MapBridgePortToIfIndex(bridgePort, bridgePortToIfIndex),
+                    VlanId = 0
+                });
+            }
+
+            return entries;
+        }
+
+        /// <summary>
+        /// Разбирает dot1qTpFdbPort: индекс — FDB ID (VLAN) + MAC, значение — bridge port.
+        /// </summary>
+        private static List<MacTableEntry> ParseDot1qFdbTable(
+            IEnumerable<Variable> table, Dictionary<int, int> bridgePortToIfIndex)
+        {
+            var entries = new List<MacTableEntry>();
+
+            foreach (var variable in table)
+            {
+                var parts = GetOidParts(variable);
+                if (parts.Length < 7)
+                    continue;
+
+                string mac = FormatMac(parts, parts.Length - 6, 6);
+                if (!IsUnicastMac(mac))
+                    continue;
+
+                if (!int.TryParse(parts[parts.Length - 7], out int vlanId))
+                    vlanId = 0;
+
+                if (!int.TryParse(variable.Data.ToString(), out int bridgePort) || bridgePort <= 0)
+                    continue;
+
+                entries.Add(new MacTableEntry
+                {
+                    MacAddress = mac,
+                    BridgePort = bridgePort,
+                    IfIndex = MapBridgePortToIfIndex(bridgePort, bridgePortToIfIndex),
+                    VlanId = vlanId
+                });
+            }
+
+            return entries;
+        }
+
+        /// <summary>
+        /// Разбирает ipNetToMediaPhysAddress: индекс — ifIndex + IP, значение — MAC.
+        /// </summary>
+        private static Dictionary<string, string> ParseArpTable(IEnumerable<Variable> table)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var variable in table)
+            {
+                var parts = GetOidParts(variable);
+                if (parts.Length < 4)
+                    continue;
+
+                var ipParts = new string[4];
+                bool validIp = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!byte.TryParse(parts[parts.Length - 4 + i], out byte octet))
+                    {
+                        validIp = false;
+                        break;
+                    }
+                    ipParts[i] = octet.ToString(CultureInfo.InvariantCulture);
+                }
+
+                if (!validIp)
+                    continue;
+
+                string mac = FormatMac(variable.Data as OctetString);
+                if (string.IsNullOrEmpty(mac))
+                    continue;
+
+                result[string.Join(".", ipParts)] = mac;
+            }
+
+            return result;
+        }
+
+        private static int MapBridgePortToIfIndex(int bridgePort, Dictionary<int, int> bridgePortToIfIndex)
+        {
+            return bridgePortToIfIndex.TryGetValue(bridgePort, out int ifIndex) && ifIndex > 0
+                ? ifIndex
+                : bridgePort;
+        }
+
+        private static string[] GetOidParts(Variable variable)
+        {
+            return variable.Id.ToString().Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        private static string FormatMac(string[] oidParts, int startIndex, int count)
+        {
+            if (oidParts == null || startIndex < 0 || startIndex + count > oidParts.Length)
+                return null;
+
+            var octets = new byte[count];
+            for (int i = 0; i < count; i++)
+            {
+                if (!byte.TryParse(oidParts[startIndex + i], out byte value))
+                    return null;
+                octets[i] = value;
+            }
+
+            return FormatMac(octets);
+        }
+
+        private static string FormatMac(OctetString octetString)
+        {
+            if (octetString == null)
+                return null;
+
+            var bytes = octetString.GetRaw();
+            return FormatMac(bytes);
+        }
+
+        private static string FormatMac(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length != 6)
+                return null;
+
+            return string.Join("-", bytes.Select(b => b.ToString("X2", CultureInfo.InvariantCulture)));
+        }
+
+        private static bool IsUnicastMac(string mac)
+        {
+            if (string.IsNullOrEmpty(mac) || mac == "00-00-00-00-00-00")
+                return false;
+
+            // Первый октет с установленным младшим битом — multicast/broadcast.
+            if (!byte.TryParse(mac.Substring(0, 2), NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture, out byte firstOctet))
+                return false;
+
+            return (firstOctet & 0x01) == 0;
+        }
+    }
+
+    /// <summary>
+    /// Запись MAC-таблицы коммутатора: MAC изучен на порту с данным ifIndex.
+    /// </summary>
+    public class MacTableEntry
+    {
+        public string MacAddress { get; set; }
+        public int BridgePort { get; set; }
+        public int IfIndex { get; set; }
+        public int VlanId { get; set; }
+    }
+
+    /// <summary>
+    /// Результат чтения MAC-таблицы: признак доступности и список записей.
+    /// </summary>
+    public class MacTableResult
+    {
+        public bool Available { get; set; }
+        public string Error { get; set; }
+        public List<MacTableEntry> Entries { get; } = new List<MacTableEntry>();
     }
 
     // Класс для хранения полной информации о порте

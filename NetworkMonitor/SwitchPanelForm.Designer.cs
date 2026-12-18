@@ -6,11 +6,14 @@
         private System.Windows.Forms.Label lblTitle;
         private System.Windows.Forms.Label lblAddress;
         private System.Windows.Forms.Label lblStatus;
+        private System.Windows.Forms.Label lblMapping;
+        private System.Windows.Forms.Label lblPortInfo;
         private System.Windows.Forms.Panel portsContainer;
         private System.Windows.Forms.Panel footerSeparator;
         private System.Windows.Forms.Button btnRefresh;
         private System.Windows.Forms.Button btnClose;
         private System.Windows.Forms.Timer refreshTimer;
+        private System.Windows.Forms.ToolTip portToolTip;
 
         protected override void Dispose(bool disposing)
         {
@@ -27,11 +30,14 @@
             this.lblTitle = new System.Windows.Forms.Label();
             this.lblAddress = new System.Windows.Forms.Label();
             this.lblStatus = new System.Windows.Forms.Label();
+            this.lblMapping = new System.Windows.Forms.Label();
+            this.lblPortInfo = new System.Windows.Forms.Label();
             this.portsContainer = new System.Windows.Forms.Panel();
             this.footerSeparator = new System.Windows.Forms.Panel();
             this.btnRefresh = new System.Windows.Forms.Button();
             this.btnClose = new System.Windows.Forms.Button();
             this.refreshTimer = new System.Windows.Forms.Timer(this.components);
+            this.portToolTip = new System.Windows.Forms.ToolTip(this.components);
             this.SuspendLayout();
             // 
             // lblTitle
@@ -66,7 +72,31 @@
             this.lblStatus.Size = new System.Drawing.Size(153, 15);
             this.lblStatus.TabIndex = 2;
             this.lblStatus.Text = "Статус: Инициализация...";
-            // 
+            //
+            // lblMapping
+            //
+            this.lblMapping.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.lblMapping.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
+            this.lblMapping.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
+            this.lblMapping.Location = new System.Drawing.Point(520, 82);
+            this.lblMapping.Name = "lblMapping";
+            this.lblMapping.Size = new System.Drawing.Size(392, 15);
+            this.lblMapping.TabIndex = 7;
+            this.lblMapping.TextAlign = System.Drawing.ContentAlignment.MiddleRight;
+            //
+            // lblPortInfo
+            //
+            this.lblPortInfo.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.lblPortInfo.AutoEllipsis = true;
+            this.lblPortInfo.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
+            this.lblPortInfo.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(75)))), ((int)(((byte)(85)))), ((int)(((byte)(99)))));
+            this.lblPortInfo.Location = new System.Drawing.Point(28, 293);
+            this.lblPortInfo.Name = "lblPortInfo";
+            this.lblPortInfo.Size = new System.Drawing.Size(884, 17);
+            this.lblPortInfo.TabIndex = 8;
+            this.lblPortInfo.Text = "Нажмите на порт, чтобы увидеть подключённые устройства";
+            //
             // portsContainer
             // 
             this.portsContainer.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
@@ -134,7 +164,14 @@
             // 
             this.refreshTimer.Interval = 5000;
             this.refreshTimer.Tick += new System.EventHandler(this.RefreshTimer_Tick);
-            // 
+            //
+            // portToolTip
+            //
+            this.portToolTip.AutoPopDelay = 30000;
+            this.portToolTip.InitialDelay = 400;
+            this.portToolTip.ReshowDelay = 100;
+            this.portToolTip.ShowAlways = true;
+            //
             // SwitchPanelForm
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
@@ -145,6 +182,8 @@
             this.Controls.Add(this.btnRefresh);
             this.Controls.Add(this.footerSeparator);
             this.Controls.Add(this.portsContainer);
+            this.Controls.Add(this.lblPortInfo);
+            this.Controls.Add(this.lblMapping);
             this.Controls.Add(this.lblStatus);
             this.Controls.Add(this.lblAddress);
             this.Controls.Add(this.lblTitle);

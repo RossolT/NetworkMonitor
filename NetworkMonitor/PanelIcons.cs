@@ -21,6 +21,8 @@ namespace NetworkMonitor
         public const string Swap = "swap";
         public const string Bell = "bell";
         public const string Refresh = "refresh";
+        public const string Moon = "moon";
+        public const string Sun = "sun";
 
         private const float DesignSize = 24f;
         private const float Stroke = 1.9f;
@@ -85,6 +87,12 @@ namespace NetworkMonitor
                         break;
                     case Refresh:
                         DrawRefresh(g, color);
+                        break;
+                    case Moon:
+                        DrawMoon(g, color);
+                        break;
+                    case Sun:
+                        DrawSun(g, color);
                         break;
                 }
             }
@@ -231,6 +239,40 @@ namespace NetworkMonitor
                     new PointF(23f, 10f),
                     new PointF(17f, 10f)
                 });
+            }
+        }
+
+        // Полумесяц: внешний круг минус смещённый внутренний.
+        private static void DrawMoon(Graphics g, Color color)
+        {
+            using (GraphicsPath path = new GraphicsPath(FillMode.Alternate))
+            using (SolidBrush brush = new SolidBrush(color))
+            {
+                path.AddEllipse(4.2f, 3.2f, 15.6f, 15.6f);
+                path.AddEllipse(8.8f, 1.2f, 14.2f, 14.2f);
+                g.FillPath(brush, path);
+            }
+        }
+
+        // Солнце: круг и восемь лучей.
+        private static void DrawSun(Graphics g, Color color)
+        {
+            using (Pen pen = MakePen(color))
+            {
+                g.DrawEllipse(pen, 8.1f, 8.1f, 7.8f, 7.8f);
+
+                for (int index = 0; index < 8; index++)
+                {
+                    double angle = index * Math.PI / 4.0;
+                    float cos = (float)Math.Cos(angle);
+                    float sin = (float)Math.Sin(angle);
+                    g.DrawLine(
+                        pen,
+                        12f + cos * 6.9f,
+                        12f + sin * 6.9f,
+                        12f + cos * 9.9f,
+                        12f + sin * 9.9f);
+                }
             }
         }
 

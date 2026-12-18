@@ -28,6 +28,7 @@ namespace NetworkMonitor
         private PanelIconButton btnTelegrammSet;
         private PanelIconButton btnRefresh;
         private PanelIconButton btnEventLog;
+        private PanelIconButton btnTheme;
 
         protected override void Dispose(bool disposing)
         {
@@ -44,6 +45,7 @@ namespace NetworkMonitor
             this.dataGridViewDevices = new System.Windows.Forms.DataGridView();
             this.gridPanel = new System.Windows.Forms.Panel();
             this.sidePanel = new System.Windows.Forms.Panel();
+            this.btnTheme = new NetworkMonitor.PanelIconButton();
             this.btnEventLog = new NetworkMonitor.PanelIconButton();
             this.btnTelegrammSet = new NetworkMonitor.PanelIconButton();
             this.btnExportImport = new NetworkMonitor.PanelIconButton();
@@ -114,6 +116,7 @@ namespace NetworkMonitor
             this.sidePanel.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
             | System.Windows.Forms.AnchorStyles.Left)));
             this.sidePanel.BackColor = System.Drawing.Color.White;
+            this.sidePanel.Controls.Add(this.btnTheme);
             this.sidePanel.Controls.Add(this.btnEventLog);
             this.sidePanel.Controls.Add(this.btnTelegrammSet);
             this.sidePanel.Controls.Add(this.btnExportImport);
@@ -131,7 +134,27 @@ namespace NetworkMonitor
             this.sidePanel.Name = "sidePanel";
             this.sidePanel.Size = new System.Drawing.Size(256, 640);
             this.sidePanel.TabIndex = 1;
-            // 
+            //
+            // btnTheme
+            //
+            this.btnTheme.BackColor = System.Drawing.Color.Transparent;
+            this.btnTheme.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnTheme.FlatAppearance.BorderSize = 0;
+            this.btnTheme.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(243)))), ((int)(((byte)(244)))), ((int)(((byte)(246)))));
+            this.btnTheme.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(249)))), ((int)(((byte)(250)))), ((int)(((byte)(251)))));
+            this.btnTheme.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnTheme.Font = new System.Drawing.Font("Segoe UI", 10.5F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
+            this.btnTheme.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(55)))), ((int)(((byte)(65)))), ((int)(((byte)(81)))));
+            this.btnTheme.Location = new System.Drawing.Point(16, 346);
+            this.btnTheme.Name = "btnTheme";
+            this.btnTheme.Padding = new System.Windows.Forms.Padding(34, 0, 0, 0);
+            this.btnTheme.Size = new System.Drawing.Size(224, 34);
+            this.btnTheme.TabIndex = 12;
+            this.btnTheme.Text = "Тёмная тема";
+            this.btnTheme.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            this.btnTheme.UseVisualStyleBackColor = false;
+            this.btnTheme.Click += new System.EventHandler(this.btnTheme_Click);
+            //
             // btnEventLog
             // 
             this.btnEventLog.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
@@ -146,7 +169,7 @@ namespace NetworkMonitor
             this.btnEventLog.Location = new System.Drawing.Point(28, 580);
             this.btnEventLog.Name = "btnEventLog";
             this.btnEventLog.Size = new System.Drawing.Size(200, 30);
-            this.btnEventLog.TabIndex = 12;
+            this.btnEventLog.TabIndex = 13;
             this.btnEventLog.Text = "Журнал событий →";
             this.btnEventLog.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             this.btnEventLog.UseVisualStyleBackColor = false;

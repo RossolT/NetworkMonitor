@@ -9,7 +9,7 @@ namespace NetworkMonitor
         private TextBox txtName;
         private TextBox txtAddress;
         private TextBox txtCommunity;
-        private ComboBox comboBoxIcons;
+        private ThemedComboBox comboBoxIcons;
         private Button btnOK;
         private Button btnCancel;
         private Label label1;
@@ -31,7 +31,7 @@ namespace NetworkMonitor
             this.txtName = new TextBox();
             this.txtAddress = new TextBox();
             this.txtCommunity = new TextBox();
-            this.comboBoxIcons = new ComboBox();
+            this.comboBoxIcons = new NetworkMonitor.ThemedComboBox();
             this.btnOK = new Button();
             this.btnCancel = new Button();
             this.label1 = new Label();
